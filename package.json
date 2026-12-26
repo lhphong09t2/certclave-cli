@@ -1,0 +1,44 @@
+{
+  "name": "@revclamp/certclave-cli",
+  "version": "1.0.0",
+  "description": "Zero-dependency offline RFC 5280 X.509/CSR inspector, CA/B Forum SC-081v3 lifetime gate, and SPKI SHA-256 pin generator.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "certclave": "./bin/certclave.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "certclave",
+    "x509",
+    "asn1",
+    "der",
+    "spki",
+    "sc-081v3",
+    "tls",
+    "csr",
+    "certificate-pinning",
+    "devsecops"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lhphong09t2/certclave-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lhphong09t2/certclave-cli/issues"
+  },
+  "author": "RevClamp",
+  "homepage": "https://certclave.revclamp.com/",
+  "dependencies": {}
+}
