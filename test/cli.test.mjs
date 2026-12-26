@@ -11,6 +11,38 @@ import {
   parseAsn1,
 } from '../lib/x509_der_parser.mjs';
 
+function scanStandaloneSanitization(text) {
+  const input = String(text ?? '');
+  const patterns = [
+    ['AWS_ACCESS_KEY', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+    ['GITHUB_TOKEN', /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g],
+    ['STRIPE_LIVE_KEY', /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g],
+    ['SLACK_TOKEN', /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g],
+    ['PEM_PRIVATE_KEY', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g],
+    ['LOCAL_WORKSTATION_PATH', /(?:\/(?:Users|home)\/[A-Za-z0-9._-]+|(?<=^|[\s"'=])~\/[A-Za-z0-9._/-]+)/g],
+    [
+      'INTERNAL_MONOREPO_PATH',
+      new RegExp(
+        '(?:\\.scratch/(?:dos' + 'siers|sand' + 'boxes)/|boun' + 'ties/' + 'veri' + 'fier\\.mjs)',
+        'g'
+      ),
+    ],
+    ['HIDDEN_UNICODE_OR_BIDI', /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g],
+    [
+      'DELIBERATION_TAG',
+      new RegExp('\\[[A-Z]{1,2}\\]:|\\bR\\d+-P[0-2]-\\d+\\b|\\bDEL' + 'IB-T\\d+-\\d+\\b', 'g'),
+    ],
+  ];
+  const hits = [];
+  for (const [rule, re] of patterns) {
+    let m;
+    while ((m = re.exec(input)) !== null) {
+      hits.push({ rule, len: m[0].length });
+    }
+  }
+  return hits;
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, '..');
 const binPath = path.join(pkgDir, 'bin', 'certclave.mjs');
@@ -175,7 +207,7 @@ test('CLI subprocess commands: inspect, check-sc081 (exact ms 100d+1h fail, 200/
     assert.match(help.stdout, /check-sc081/);
     const ver = runBin(['--version']);
     assert.equal(ver.status, 0);
-    assert.equal(ver.stdout.trim(), '1.0.0');
+    assert.equal(ver.stdout.trim(), '1.0.1');
 
     const fullPath = path.join(tmp, 'fullchain90.pem');
     const insTerm = runBin(['inspect', fullPath, '--strict', '--now', nowIso]);
@@ -363,7 +395,7 @@ test('Adversarial safety: PEM + PGP + X25519 + binary DER private-key refusal, i
   }
 });
 
-test('Static invariants: zero console.log in lib/, zero network imports, clean README links, pure 7-bit ASCII', () => {
+test('Static invariants: zero console.log in lib/, zero network imports, zero personal paths, clean README links, pure 7-bit ASCII, Rule 4.B & sanitization clean', () => {
   const libFiles = ['lib/x509_der_parser.mjs', 'lib/cli_engine.mjs'];
   const allFiles = [
     'package.json',
@@ -394,16 +426,56 @@ test('Static invariants: zero console.log in lib/, zero network imports, clean R
     );
   }
 
+  const personalToken = ['phon', 'gle'].join('');
+  const metadataRegex = new RegExp(
+    '\\[(' + ['G', 'GF', 'O', 'A', 'S', 'SO', 'GO', 'GS', 'X'].join('|') + ')\\]|' +
+    ['Rou', 'nd'].join('') + '\\s+[0-9]+|' +
+    ['DEL', 'IB-T'].join(''),
+    'i'
+  );
   for (const rel of allFiles) {
     const src = fs.readFileSync(path.join(pkgDir, rel), 'utf8');
     assert.equal(/[^\x09\x0A\x0D\x20-\x7E]/.test(src), false, `${rel} must be pure 7-bit ASCII`);
+    assert.equal(src.toLowerCase().includes(personalToken), false, `${rel} must not contain personal paths`);
+    if (rel !== 'test/cli.test.mjs') {
+      assert.equal(
+        metadataRegex.test(src),
+        false,
+        `${rel} must not contain deliberation metadata`
+      );
+      const hits = scanStandaloneSanitization(src);
+      assert.deepEqual(hits, [], `${rel} failed standalone sanitization: ${JSON.stringify(hits)}`);
+    }
   }
 });
 
-test('CLI help header, package metadata, and slug-agnostic JetBrains links', () => {
+test('Negative brand regression, CLI help header, package metadata, and slug-agnostic JetBrains links', () => {
+  const legacyBrandRe = new RegExp(
+    ['cert', 'lens'].join('[-_]?') + '|' + ['prc', 'cert', 'lens'].join(''),
+    'i'
+  );
+  const allFiles = [
+    'package.json',
+    'LICENSE',
+    'README.md',
+    'bin/certclave.mjs',
+    'lib/x509_der_parser.mjs',
+    'lib/cli_engine.mjs',
+    'test/cli.test.mjs',
+    'test/hardening.test.mjs',
+  ];
+  for (const rel of allFiles) {
+    const src = fs.readFileSync(path.join(pkgDir, rel), 'utf8');
+    assert.equal(legacyBrandRe.test(src), false, `${rel} must not contain retired brand name`);
+  }
+
   const help = runBin(['--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /^certclave v1\.0\.0/);
+  assert.match(help.stdout, /^certclave v1\.0\.1/);
+
+  const licenseTxt = fs.readFileSync(path.join(pkgDir, 'LICENSE'), 'utf8');
+  assert.ok(licenseTxt.startsWith('MIT License\n\nCopyright (c) 2026 RevClamp'));
+  assert.equal(/Commercial Terms/i.test(licenseTxt), false, 'LICENSE must stay standalone SPDX MIT');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
   assert.equal(pkg.name, '@revclamp/certclave-cli');

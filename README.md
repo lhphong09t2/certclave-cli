@@ -83,6 +83,8 @@ npm test
 ## Companions
 
 - **Browser Inspector (Zero-Egress):** Inspect PEM chains, binary DER, and CSRs offline at [certclave.revclamp.com/tools/x509-inspector/](https://certclave.revclamp.com/tools/x509-inspector/).
+- **RevClamp Free Browser-Local Security Tools:** Browse all zero-egress security and compliance utilities at [tools.revclamp.com](https://tools.revclamp.com/).
 - **JetBrains IDE Plugin:** Inspect `.jks`, `.p12`, `.pfx`, `.pem`, `.der`, and `.csr` files with Key-Cert-CSR SHA-256 matching and live diff directly inside IntelliJ IDEA, PyCharm, GoLand, WebStorm, and Rider via [RevClamp CertClave IDE](https://plugins.jetbrains.com/plugin/37672) (Read-Only Zero-Egress X.509 & Keystore Inspector; `$29/yr` Individual, `$69/yr` Organization).
+- **Live Atlassian & JetBrains Marketplace Suite:** Explore CordonKey for Jira ([686752692](https://marketplace.atlassian.com/apps/686752692/cordonkey-pii-secret-scanner-for-jira)), CordonKey for Confluence ([469451228](https://marketplace.atlassian.com/apps/469451228/cordonkey-pii-secret-scanner-for-confluence)), AuditPack for Jira ([186366063](https://marketplace.atlassian.com/apps/186366063/revclamp-auditpack-excel-pdf-export-for-jira)), CordonKey IDE ([37661](https://plugins.jetbrains.com/plugin/37661)), and the full catalog at [revclamp.com/apps](https://revclamp.com/apps).
 
 Need multi-repo Mobile SPKI Pin-Drift CI Gate (iOS Info.plist / Android network_security_config.xml / OkHttp), offline .jks/.p12 fleet scanning, or GitHub Code-Scanning SARIF + signed waiver ledgers? Explore [certclave.revclamp.com](https://certclave.revclamp.com/) or email `support@apps.revclamp.com`.

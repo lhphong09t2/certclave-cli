@@ -246,7 +246,7 @@ test('Exact SC-081v3 millisecond boundaries (47d/100d/200d +0ms PASS vs +1000ms 
     // 2. Help / version / empty argv / unknown cmd
     assert.equal((await runCli([])).exitCode, 0);
     assert.equal((await runCli(['-h'])).exitCode, 0);
-    assert.equal((await runCli(['-V'])).stdout.trim(), '1.0.0');
+    assert.equal((await runCli(['-V'])).stdout.trim(), '1.0.1');
     assert.equal((await runCli(['bogus-cmd'])).exitCode, 2);
 
     // 3. Flag validation errors (every branch in runCli)
