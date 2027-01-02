@@ -395,7 +395,7 @@ test('Adversarial safety: PEM + PGP + X25519 + binary DER private-key refusal, i
   }
 });
 
-test('Static invariants: zero console.log in lib/, zero network imports, zero personal paths, clean README links, pure 7-bit ASCII, Rule 4.B & sanitization clean', () => {
+test('Static invariants: zero console.log in lib/, zero network imports, zero personal paths, clean README links, pure 7-bit ASCII, deliberation metadata hygiene & sanitization clean', () => {
   const libFiles = ['lib/x509_der_parser.mjs', 'lib/cli_engine.mjs'];
   const allFiles = [
     'package.json',
@@ -487,6 +487,8 @@ test('Negative brand regression, CLI help header, package metadata, and slug-agn
   assert.equal(readme.includes('37672-revclamp'), false, 'README must use slug-agnostic JetBrains plugin URL');
   assert.match(readme, /https:\/\/plugins\.jetbrains\.com\/plugin\/37672\)/);
   assert.match(readme, /https:\/\/certclave\.revclamp\.com\/tools\/x509-inspector\//);
-  assert.match(readme, /npx @revclamp\/certclave-cli/);
+  assert.match(readme, /git\+https:\/\/github\.com\/lhphong09t2\/certclave-cli\.git/);
+  assert.equal(/(?:npx|npm\s+i(?:nstall)?(?:\s+-g)?)\s+@revclamp\/certclave-cli/.test(readme), false);
+  assert.match(readme, /https:\/\/certclave-cli\.revclamp\.com\//);
   assert.match(readme, /PKCS#8/);
 });

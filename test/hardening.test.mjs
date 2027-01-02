@@ -10,6 +10,7 @@ import {
   MAX_ASN1_NODES,
   MAX_INPUT_BYTES,
   MS_PER_DAY,
+  SUPPORTED_EXTENSION_OIDS,
   base64ToBytes,
   buildMarkdownReport,
   buildPinSnippets,
@@ -17,11 +18,15 @@ import {
   containsPrivateKeyPem,
   decodeAsn1Time,
   decodeOid,
+  escapeMarkdown,
+  escapeXmlComment,
   extractPemBlocks,
   inspectDerBytes,
   inspectPemBundle,
   isDerPrivateKey,
   isNonLeafCa,
+  matchesCertificateHostname,
+  normalizeIpAddress,
   parseAsn1,
   parsePkcs10CsrDer,
   parseX509CertificateDer,
@@ -64,10 +69,20 @@ function pemToDer(pemText) {
   return base64ToBytes(b64);
 }
 
-function buildSyntheticV1CertDer({ notBefore = '261201000000Z', notAfter = '270105000000Z', bmpCn = 'v1-cert.example', extraExtensions = null, unknownPubKeyAlg = false } = {}) {
+function buildSyntheticV1CertDer({
+  notBefore = '261201000000Z',
+  notAfter = '270105000000Z',
+  bmpCn = 'v1-cert.example',
+  serialBytes = new Uint8Array([0x00, 0x80, 0x01]),
+  extraExtensions = null,
+  rawExtensionsNode = null,
+  trailingTbsNodes = null,
+  customIssuer = null,
+  unknownPubKeyAlg = false,
+} = {}) {
   const oidSha256Rsa = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]);
   const sigAlg = makeDerTag(0x30, concatBytes(oidSha256Rsa, new Uint8Array([0x05, 0x00])));
-  const serial = makeDerTag(0x02, new Uint8Array([0x00, 0x80, 0x01]));
+  const serial = makeDerTag(0x02, serialBytes);
   const cnOid = new Uint8Array([0x06, 0x03, 0x55, 0x04, 0x03]);
   const bmpBytes = new Uint8Array(bmpCn.length * 2);
   for (let i = 0; i < bmpCn.length; i += 1) {
@@ -86,10 +101,12 @@ function buildSyntheticV1CertDer({ notBefore = '261201000000Z', notAfter = '2701
     ? new Uint8Array([0x06, 0x03, 0x2a, 0x03, 0x04])
     : new Uint8Array([0x06, 0x03, 0x2b, 0x65, 0x70]);
   const spki = makeDerTag(0x30, concatBytes(makeDerTag(0x30, pubAlgOid), makeDerTag(0x03, new Uint8Array([0x00, ...new Uint8Array(32).fill(0x42)]))));
-  const tbsParts = [serial, sigAlg, name, validity, name, spki];
-  if (extraExtensions) {
+  const tbsParts = [serial, sigAlg, customIssuer || name, validity, name, spki];
+  if (extraExtensions || rawExtensionsNode || trailingTbsNodes) {
     tbsParts.unshift(makeDerTag(0xa0, makeDerTag(0x02, new Uint8Array([0x02]))));
-    tbsParts.push(makeDerTag(0xa3, extraExtensions));
+    if (extraExtensions) tbsParts.push(makeDerTag(0xa3, extraExtensions));
+    if (rawExtensionsNode) tbsParts.push(rawExtensionsNode);
+    if (trailingTbsNodes) tbsParts.push(...trailingTbsNodes);
   }
   const tbs = makeDerTag(0x30, concatBytes(...tbsParts));
   const sigVal = makeDerTag(0x03, new Uint8Array([0x00, 0xaa, 0xbb]));
@@ -284,7 +301,8 @@ test('Exact SC-081v3 millisecond boundaries (47d/100d/200d +0ms PASS vs +1000ms 
     // 5. inspect --strict on warning-only vs clean vs critical, Terminal/Markdown/JSON on 4-cert, broken, no-AKI/SKI, CSR
     assert.equal((await runCli(['inspect', p('warn_only.pem'), '--strict'], { nowDate: now })).exitCode, 1);
     assert.equal((await runCli(['inspect', p('warn_only.pem')], { nowDate: now })).exitCode, 0);
-    assert.equal((await runCli(['inspect', p('chain4.pem'), '--strict', '--now', '2026-12-05T12:00:00Z'])).exitCode, 0);
+    assert.equal((await runCli(['inspect', p('chain4.pem'), '--strict', '--now', '2026-12-05T12:00:00Z'])).exitCode, 1);
+    assert.equal((await runCli(['inspect', p('b47_exact.pem'), '--strict', '--now', '2026-12-05T12:00:00Z'])).exitCode, 0);
 
     const termBroken = await runCli(['inspect', p('broken_link.pem')], { nowDate: now });
     assert.equal(termBroken.exitCode, 0);
@@ -353,7 +371,7 @@ test('Parser edge coverage & 5,000-iteration seeded deterministic ASN.1 BER/DER 
     // Edge cases driving parser branch coverage >= 85%
     const c4 = await inspectPemBundle(read('chain4.pem'), { nowDate: fixedNow });
     assert.equal(c4.items[0].publicKey.keyBits, 521);
-    assert.ok(c4.items[0].sans.includes('IP:2001:db8:0:0:0:0:0:1'));
+    assert.ok(c4.items[0].sans.includes('IP:2001:db8::1'));
     assert.ok(c4.items[0].sans.includes('URI:https://spiffe.cli.example/svc'));
     assert.ok(c4.items[0].sans.includes('Email:ops@cli.example'));
     assert.equal(isNonLeafCa(c4.items[1]), true);
@@ -400,7 +418,8 @@ test('Parser edge coverage & 5,000-iteration seeded deterministic ASN.1 BER/DER 
       ),
     });
     const otherSanRes = await inspectDerBytes(otherSanDer, 'CERTIFICATE', { nowDate: fixedNow });
-    assert.ok(otherSanRes.items[0].sans.some((s) => s.startsWith('Other[4]:')));
+    assert.equal(otherSanRes.items[0].sans.some((s) => s === 'IP:01:02:03'), false);
+    assert.ok(otherSanRes.items[0].extensions.some((e) => e.oid === '2.5.29.17' && e.summary.startsWith('Raw (')));
 
     // Time Y2K/GeneralizedTime + ASN.1 structural guards
     const timeCase = (tag, str) => {
@@ -439,7 +458,7 @@ test('Parser edge coverage & 5,000-iteration seeded deterministic ASN.1 BER/DER 
 
     const oid0 = new Uint8Array([0x06, 0x02, 0x09, 0x01]);
     assert.equal(decodeOid(oid0, parseAsn1(oid0)), '0.9.1');
-    assert.throws(() => decodeOid(new Uint8Array([0x05, 0x00]), parseAsn1(new Uint8Array([0x05, 0x00]))), /Expected ASN\.1/i);
+    assert.throws(() => decodeOid(new Uint8Array([0x05, 0x00]), parseAsn1(new Uint8Array([0x05, 0x00]))), /Expected (?:primitive )?ASN\.1/i);
     assert.throws(() => decodeOid(new Uint8Array([0x06, 0x00]), parseAsn1(new Uint8Array([0x06, 0x00]))), /Empty/i);
     assert.throws(() => decodeOid(new Uint8Array([0x06, 0x02, 0x2a, 0x81]), parseAsn1(new Uint8Array([0x06, 0x02, 0x2a, 0x81]))), /Truncated/i);
     assert.throws(() => decodeOid(new Uint8Array([0x06, 18, 0x2a, ...new Uint8Array(17).fill(0x81)]), parseAsn1(new Uint8Array([0x06, 18, 0x2a, ...new Uint8Array(17).fill(0x81)]))), /exceeds 16 bytes/i);
@@ -575,4 +594,151 @@ test('Broadened linear private-key detection (multi-space BEGIN, END-only, PuTTY
   const dt = performance.now() - t0;
   assert.equal(matched, false);
   assert.ok(dt < 250, `containsPrivateKeyPem took ${dt.toFixed(1)}ms on 512 KiB input (must be < 250ms)`);
+});
+
+test('RFC 5280 critical/malformed/duplicate extensions, strict DER framing, serial rules, IPv6/no-CN-fallback, mislabelled PEM DER key refusal, and linear PEM warnings', async () => {
+  const fixedNow = new Date('2026-12-25T12:00:00Z');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'certclave-cli-rfc5280-'));
+  try {
+    for (const oid of ['2.5.29.14', '2.5.29.15', '2.5.29.17', '2.5.29.19', '2.5.29.35', '2.5.29.37']) {
+      assert.equal(SUPPORTED_EXTENSION_OIDS.has(oid), true);
+    }
+
+    // 1. Critical known, unknown critical, malformed critical, and duplicate extension OIDs
+    const extSeq = makeDerTag(
+      0x30,
+      concatBytes(
+        makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x13]), new Uint8Array([0x01, 0x01, 0xff]), makeDerTag(0x04, makeDerTag(0x30, new Uint8Array(0))))),
+        makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x04, 0x2a, 0x03, 0x04, 0x05]), new Uint8Array([0x01, 0x01, 0xff]), makeDerTag(0x04, makeDerTag(0x05, new Uint8Array(0))))),
+        makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x0f]), new Uint8Array([0x01, 0x01, 0xff]), makeDerTag(0x04, makeDerTag(0x03, new Uint8Array([0x09, 0x80]))))),
+        makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x11]), makeDerTag(0x04, makeDerTag(0x30, makeDerTag(0x87, new Uint8Array([0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01])))))),
+        makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x11]), makeDerTag(0x04, makeDerTag(0x30, makeDerTag(0x82, new TextEncoder().encode('dup.example'))))))
+      )
+    );
+    const comboDer = buildSyntheticV1CertDer({ extraExtensions: extSeq });
+    const comboRes = await inspectDerBytes(comboDer, 'CERTIFICATE', { nowDate: fixedNow });
+    const comboItem = comboRes.items[0];
+    assert.deepEqual(comboItem.criticalExtensionOIDs, ['2.5.29.19', '1.2.3.4.5', '2.5.29.15']);
+    assert.deepEqual(comboItem.unrecognizedCriticalExtensionOIDs, ['1.2.3.4.5']);
+    assert.deepEqual(comboItem.malformedCriticalExtensionOIDs, ['2.5.29.15']);
+    assert.deepEqual(comboItem.duplicateExtensionOIDs, ['2.5.29.17']);
+    assert.ok(comboItem.sans.includes('IP:2001:db8::1'));
+    assert.equal(comboItem.sans.some((s) => s.includes('dup.example')), false);
+    assert.equal(comboRes.findings.some((f) => f.code === 'DUPLICATE_EXTENSION_OID' && f.severity === 'critical'), true);
+    assert.equal(comboRes.findings.some((f) => f.code === 'MALFORMED_CRITICAL_EXTENSION' && f.severity === 'critical'), true);
+    assert.equal(comboRes.findings.some((f) => f.code === 'UNRECOGNIZED_CRITICAL_EXTENSION' && f.severity === 'warning'), true);
+
+    const termRes = await runCli(['inspect', '-'], { stdinBytes: comboDer, nowDate: fixedNow });
+    assert.equal(termRes.exitCode, 0);
+    assert.match(termRes.stdout, /Unrec\. Crit\.: 1\.2\.3\.4\.5/);
+    assert.match(termRes.stdout, /Bad Critical: 2\.5\.29\.15/);
+    assert.match(termRes.stdout, /Dup\. Exts:    2\.5\.29\.17/);
+    const mdRes = await runCli(['inspect', '-', '--markdown'], { stdinBytes: comboDer, nowDate: fixedNow });
+    assert.match(mdRes.stdout, /DUPLICATE_EXTENSION_OID/);
+    assert.match(mdRes.stdout, /MALFORMED_CRITICAL_EXTENSION/);
+    assert.match(mdRes.stdout, /UNRECOGNIZED_CRITICAL_EXTENSION/);
+    const scRes = await runCli(['check-sc081', '-', '--json'], { stdinBytes: comboDer, nowDate: fixedNow });
+    assert.equal(scRes.exitCode, 1);
+    const scJson = JSON.parse(scRes.stdout);
+    assert.equal(scJson.failures.some((f) => /DUPLICATE_EXTENSION_OID/.test(f.message)), true);
+    assert.equal(scJson.failures.some((f) => /MALFORMED_CRITICAL_EXTENSION/.test(f.message)), true);
+    assert.equal(scJson.warnings.some((w) => /UNRECOGNIZED_CRITICAL_EXTENSION/.test(w.message)), true);
+
+    // 2. Reject primitive [3], duplicate [3], non-DER BOOLEAN, non-SET RDN, BER indefinite cert/CSR, and bad CSR extensionRequest SET
+    await assert.rejects(() => parseX509CertificateDer(buildSyntheticV1CertDer({ rawExtensionsNode: makeDerTag(0x83, new Uint8Array([0x30, 0x00])) })), /constructed/i);
+    await assert.rejects(() => parseX509CertificateDer(buildSyntheticV1CertDer({ extraExtensions: makeDerTag(0x30, new Uint8Array(0)), trailingTbsNodes: [makeDerTag(0xa3, makeDerTag(0x30, new Uint8Array(0)))] })), /Duplicate X\.509 v3 extensions/i);
+    const badBoolExt = makeDerTag(0x30, makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x13]), new Uint8Array([0x01, 0x01, 0x01]), makeDerTag(0x04, makeDerTag(0x30, new Uint8Array(0))))));
+    await assert.rejects(() => parseX509CertificateDer(buildSyntheticV1CertDer({ extraExtensions: badBoolExt })), /Non-DER critical BOOLEAN/i);
+    const badRdnIssuer = makeDerTag(0x30, makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x04, 0x03]), makeDerTag(0x0c, new TextEncoder().encode('x')))));
+    await assert.rejects(() => parseX509CertificateDer(buildSyntheticV1CertDer({ customIssuer: badRdnIssuer })), /RDN SET/i);
+    await assert.rejects(() => parseX509CertificateDer(new Uint8Array([0x30, 0x80, 0x05, 0x00, 0x00, 0x00])), /strict DER/i);
+    await assert.rejects(() => parsePkcs10CsrDer(new Uint8Array([0x30, 0x80, 0x05, 0x00, 0x00, 0x00])), /strict DER/i);
+
+    const extReqOid = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0e]);
+    const badCsrAttr = makeDerTag(0xa0, makeDerTag(0x30, concatBytes(extReqOid, makeDerTag(0x30, makeDerTag(0x30, new Uint8Array(0))))));
+    const edSpki = makeDerTag(0x30, concatBytes(makeDerTag(0x30, new Uint8Array([0x06, 0x03, 0x2b, 0x65, 0x70])), makeDerTag(0x03, new Uint8Array([0x00, ...new Uint8Array(32).fill(1)]))));
+    const csrCri = makeDerTag(0x30, concatBytes(makeDerTag(0x02, new Uint8Array([0])), makeDerTag(0x30, new Uint8Array(0)), edSpki, badCsrAttr));
+    const csrBad = makeDerTag(0x30, concatBytes(csrCri, makeDerTag(0x30, new Uint8Array([0x06, 0x03, 0x2b, 0x65, 0x70])), makeDerTag(0x03, new Uint8Array([0x00, 0xaa]))));
+    await assert.rejects(() => parsePkcs10CsrDer(csrBad), /extensionRequest SET/i);
+
+    // 3. Serial number validation rules
+    const serialCases = [
+      { bytes: new Uint8Array(0), flag: 'isEmpty', sev: 'critical' },
+      { bytes: new Uint8Array([0x00]), flag: 'isZero', sev: 'critical' },
+      { bytes: new Uint8Array([0x80, 0x01]), flag: 'isNegative', sev: 'critical' },
+      { bytes: new Uint8Array([0x01, ...new Uint8Array(20).fill(0x22)]), flag: 'over20Octets', sev: 'warning' },
+      { bytes: new Uint8Array([0x00, 0x7f]), flag: 'nonMinimal', sev: 'warning' },
+    ];
+    for (const sc of serialCases) {
+      const der = buildSyntheticV1CertDer({ serialBytes: sc.bytes });
+      const res = await inspectDerBytes(der, 'CERTIFICATE', { nowDate: fixedNow });
+      assert.equal(res.items[0].serialMeta[sc.flag], true, `Expected ${sc.flag}`);
+      assert.equal(res.findings.some((f) => f.code === 'INVALID_SERIAL_NUMBER' && f.severity === sc.sev), true);
+      if (sc.flag === 'isEmpty') {
+        const emptyTerm = await runCli(['inspect', '-'], { stdinBytes: der, nowDate: fixedNow });
+        assert.match(emptyTerm.stdout, /\(empty\) \[INVALID: empty\]/);
+      }
+      if (sc.sev === 'critical') {
+        assert.equal((await runCli(['check-sc081', '-'], { stdinBytes: der, nowDate: fixedNow })).exitCode, 1);
+      }
+    }
+    const maxValidSerial = new Uint8Array([0x00, 0x80, ...new Uint8Array(19).fill(0x11)]);
+    const valid20Res = await inspectDerBytes(buildSyntheticV1CertDer({ serialBytes: maxValidSerial }), 'CERTIFICATE', { nowDate: fixedNow });
+    assert.equal(valid20Res.items[0].serialMeta.byteLength, 20);
+    assert.equal(valid20Res.items[0].serialMeta.over20Octets, false);
+    assert.equal(valid20Res.items[0].serialMeta.nonMinimal, false);
+    assert.equal(valid20Res.findings.some((f) => f.code === 'INVALID_SERIAL_NUMBER'), false);
+
+    // 4. Inverted validity suppresses LIFETIME_OVER_398D and SC081_LIFETIME_EXCEEDED
+    const invDer = buildSyntheticV1CertDer({ notBefore: '280101000000Z', notAfter: '260101000000Z' });
+    const invRes = await inspectDerBytes(invDer, 'CERTIFICATE', { nowDate: fixedNow });
+    assert.equal(invRes.findings.some((f) => f.code === 'INVALID_VALIDITY_RANGE'), true);
+    assert.equal(invRes.findings.some((f) => f.code === 'LIFETIME_OVER_398D'), false);
+    const invSc = JSON.parse((await runCli(['check-sc081', '-', '--json'], { stdinBytes: invDer, nowDate: fixedNow })).stdout);
+    assert.equal(invSc.failures.some((f) => /INVALID_VALIDITY_RANGE/.test(f.message)), true);
+    assert.equal(invSc.failures.some((f) => /SC081_LIFETIME_EXCEEDED/.test(f.message)), false);
+
+    // 5. IPv6 RFC 5952 + strict no-CN-fallback whenever ANY SAN extension exists + pin CLI no-CN-fallback
+    assert.equal(normalizeIpAddress('2001:0db8:0000:0000:0000:0000:0000:0001'), '2001:db8::1');
+    assert.equal(normalizeIpAddress('0:0:0:0:0:0:0:0'), '::');
+    assert.equal(normalizeIpAddress('2001:db8:0:1:1:1:1:1'), '2001:db8:0:1:1:1:1:1');
+    const ipOnlySanExt = makeDerTag(0x30, makeDerTag(0x30, concatBytes(new Uint8Array([0x06, 0x03, 0x55, 0x1d, 0x11]), makeDerTag(0x04, makeDerTag(0x30, makeDerTag(0x87, new Uint8Array([192, 0, 2, 7])))))));
+    const ipOnlyDer = buildSyntheticV1CertDer({ bmpCn: 'wrong-cn.example', extraExtensions: ipOnlySanExt });
+    const ipOnlyItem = (await inspectDerBytes(ipOnlyDer, 'CERTIFICATE', { nowDate: fixedNow })).items[0];
+    assert.equal(matchesCertificateHostname(ipOnlyItem, 'wrong-cn.example'), false);
+    assert.equal(matchesCertificateHostname(ipOnlyItem, '192.0.2.7'), true);
+    assert.equal(matchesCertificateHostname({ hasSanExtension: true, sans: [], subject: { cn: 'wrong-cn.example' } }, 'wrong-cn.example'), false);
+    const ipPinOut = await runCli(['pin', '-', '--format', 'okhttp'], { stdinBytes: ipOnlyDer });
+    assert.equal(ipPinOut.exitCode, 0);
+    assert.equal(ipPinOut.stdout.includes('"wrong-cn.example"'), false);
+    assert.match(ipPinOut.stdout, /\.add\("192\.0\.2\.7", "sha256\//);
+
+    // 6. Mislabelled PEM wrapping binary DER private key refused fail-closed with PRIVATE_KEY_REFUSED and zero echo
+    ossl(tmp, ['genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-outform', 'DER', '-out', 'k8.der']);
+    const k8Der = new Uint8Array(fs.readFileSync(path.join(tmp, 'k8.der')));
+    const k8B64 = bytesToBase64(k8Der);
+    const secretChunk = k8B64.slice(32, 56);
+    const mislabelledPem = `-----BEGIN CERTIFICATE-----\n${k8B64}\n-----END CERTIFICATE-----\n`;
+    await assert.rejects(() => inspectPemBundle(mislabelledPem), (err) => err?.code === 'PRIVATE_KEY_REFUSED');
+    const misCli = await runCli(['inspect', '-'], { stdinBytes: new TextEncoder().encode(mislabelledPem) });
+    assert.equal(misCli.exitCode, 2);
+    assert.equal(misCli.stdout, '');
+    assert.equal(misCli.stderr.includes(secretChunk), false);
+    assert.match(misCli.stderr, /Private key material detected and refused/i);
+
+    // 7. Linear O(n) extractPemBlocks with deduplicated/bounded warnings + Unicode line-sep normalization
+    const manyUnclosed = '-----BEGIN CERTIFICATE-----\n'.repeat(1000);
+    const t0 = performance.now();
+    const unclosedOut = extractPemBlocks(manyUnclosed);
+    assert.ok(performance.now() - t0 < 200);
+    assert.equal(unclosedOut.blocks.length, 0);
+    assert.equal(unclosedOut.warnings.length, 1);
+
+    assert.equal(escapeMarkdown('a\u2028b\u2029c').includes('\u2028'), false);
+    assert.equal(escapeMarkdown('a\u2028b\u2029c').includes('\u2029'), false);
+    assert.equal(escapeXmlComment('a\u2028b\u2029c').includes('\u2028'), false);
+    assert.equal(valid20Res.items[0].publicKey.detail, 'Ed25519 (256-bit)');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -10,11 +10,13 @@ Zero-dependency, offline RFC 5280 X.509/CSR inspector, CA/Browser Forum Ballot `
 ## Install / Quickstart
 
 ```bash
-# Run directly without global install
-npx @revclamp/certclave-cli inspect fullchain.pem
+# Clone and run directly from GitHub MIT source (Node.js >=20, zero dependencies)
+git clone https://github.com/lhphong09t2/certclave-cli.git
+cd certclave-cli
+node ./bin/certclave.mjs inspect fullchain.pem
 
-# Or install globally
-npm i -g @revclamp/certclave-cli
+# Or install globally from GitHub MIT source (not published on registry.npmjs.org)
+npm install -g git+https://github.com/lhphong09t2/certclave-cli.git
 ```
 
 ### 1. Inspect PEM Fullchains, Binary DER, or PKCS#10 CSRs
@@ -83,9 +85,9 @@ npm test
 ## Companions
 
 - **Browser Inspector (Zero-Egress):** Inspect PEM chains, binary DER, and CSRs offline at [certclave.revclamp.com/tools/x509-inspector/](https://certclave.revclamp.com/tools/x509-inspector/).
-- **RevClamp Free Browser-Local Security Tools:** Browse all 91 zero-egress security and compliance utilities at [tools.revclamp.com](https://tools.revclamp.com/) ([`llms.txt`](https://tools.revclamp.com/llms.txt)).
+- **RevClamp Free Browser-Local Security Tools:** Browse all 97 free browser-local security and compliance utilities at [tools.revclamp.com](https://tools.revclamp.com/) ([`llms.txt`](https://tools.revclamp.com/llms.txt)).
 - **CertClave CLI Pro Trust Center (CI/CD & Air-Gapped Fleet Gate):** [certclave-cli.revclamp.com](https://certclave-cli.revclamp.com/)
 - **JetBrains IDE Plugin:** Inspect `.jks`, `.p12`, `.pfx`, `.pem`, `.der`, and `.csr` files with Key-Cert-CSR SHA-256 matching and live diff directly inside IntelliJ IDEA, PyCharm, GoLand, WebStorm, and Rider via [RevClamp CertClave IDE](https://plugins.jetbrains.com/plugin/37672) (Read-Only Zero-Egress X.509 & Keystore Inspector; `$29/yr` Individual, `$69/yr` Organization).
 - **Live Atlassian & JetBrains Marketplace Suite:** Explore CordonKey for Jira ([686752692](https://marketplace.atlassian.com/apps/686752692/cordonkey-pii-secret-scanner-for-jira)), CordonKey for Confluence ([469451228](https://marketplace.atlassian.com/apps/469451228/cordonkey-pii-secret-scanner-for-confluence)), AuditPack for Jira ([186366063](https://marketplace.atlassian.com/apps/186366063/revclamp-auditpack-excel-pdf-export-for-jira)), CordonKey IDE ([37661](https://plugins.jetbrains.com/plugin/37661)), and the full catalog at [revclamp.com/apps](https://revclamp.com/apps).
 
-Need multi-repo Mobile SPKI Pin-Drift CI Gate (iOS Info.plist / Android network_security_config.xml / OkHttp), offline .jks/.p12 fleet scanning, or GitHub Code-Scanning SARIF + signed waiver ledgers? Explore [certclave.revclamp.com](https://certclave.revclamp.com/) or email `support@apps.revclamp.com`.
+Need multi-repo Mobile SPKI Pin-Drift CI Gate (iOS Info.plist / Android network_security_config.xml / OkHttp), offline .jks/.p12 fleet scanning, or GitHub Code-Scanning SARIF + signed waiver ledgers? Explore [certclave-cli.revclamp.com](https://certclave-cli.revclamp.com/) or email `support@apps.revclamp.com`.
